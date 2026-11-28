@@ -1,0 +1,76 @@
+services:
+  # Shared block disk, mounted by both simulators *and* the service.
+  # The simulators are the only writers of blocks/; the service keeps its
+  # durable acceptance journal and receipts in state/ on the same volume.
+  primary:
+    build: .
+    command: ["uvicorn", "app.simulator:app", "--host", "0.0.0.0",
+              "--port", "8201", "--log-level", "info"]
+    environment:
+      NODE_NAME: primary
+      DATA_ROOT: /data
+      WRITE_DELAY_MS: "0"     # sleep before touching the disk
+      ACK_DELAY_MS: "0"       # sleep after commit, before the HTTP response
+      READ_DELAY_MS: "0"
+      SIM_DOWN: "0"
+    volumes:
+      - blockdata:/data
+    ports:
+      - "8201:8201"
+    healthcheck:
+      test: ["CMD", "python3", "-c",
+             "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8201/health',timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  replica:
+    build: .
+    command: ["uvicorn", "app.simulator:app", "--host", "0.0.0.0",
+              "--port", "8202", "--log-level", "info"]
+    environment:
+      NODE_NAME: replica
+      DATA_ROOT: /data
+      WRITE_DELAY_MS: "0"
+      ACK_DELAY_MS: "0"
+      READ_DELAY_MS: "0"
+      SIM_DOWN: "0"
+    volumes:
+      - blockdata:/data
+    ports:
+      - "8202:8202"
+    healthcheck:
+      test: ["CMD", "python3", "-c",
+             "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8202/health',timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: .
+    command: ["uvicorn", "app.api:app", "--host", "0.0.0.0",
+              "--port", "8080", "--log-level", "info"]
+    environment:
+      DATA_ROOT: /data
+      PRIMARY_URL: http://primary:8201
+      REPLICA_URL: http://replica:8202
+      PRIMARY_TIMEOUT_MS: "1000"
+      REPLICA_TIMEOUT_MS: "1000"
+    volumes:
+      - blockdata:/data
+    ports:
+      - "8080:8080"
+    depends_on:
+      primary:
+        condition: service_healthy
+      replica:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python3", "-c",
+             "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  blockdata:
